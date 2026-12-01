@@ -1,4 +1,3 @@
-<<< HEAD
 # RUB RoboRacer
 
 ROS 2 software stack for the RoboRacer (F1TENTH-style) car of the AVAI team, Chair of Software Engineering, Ruhr University Bochum.
@@ -181,4 +180,3 @@ Gazebo result: 2.2 laps, 1.34 m/s average. Details: [roboracer_wallfollowing REA
 Controllers, SLAM, and perception are described in the package READMEs linked above.
 =======
 # Asphalt
->>>>>>> bf236c020e967a954a29bba3cc8f8b08b351da5b
