@@ -76,18 +76,48 @@ def build(context):
                         'guards': True,                   # corridor + outlier checks
                     }])
 
+    # Generate collision-free waypoints inside the track boundaries.
+    obstacle_planner = Node(
+        package='roboracer_planning',
+        executable='obstacle_aware_planner_node',
+        name='obstacle_aware_planner_node',
+        output='screen',
+        parameters=[sim_time]
+    )
     # optional tuning (empty = planning_params.yaml)
     pursuit_tuning = {k: float(arg(a)) for k, a in (('curvature_speed_gain', 'curve_gain'),
                                                     ('lookahead_distance', 'lookahead')) if arg(a)}
     if controller == 'pursuit':
         ctrl = Node(package='roboracer_planning', executable='waypoint_pursuit_node',
                     name='waypoint_pursuit_node', output='screen',
-                    parameters=[params, sim_time, pursuit_tuning, {'target_speed': max_speed,
-                                                                   'maximum_speed': max_speed}])
+                    parameters=[
+                        params,
+                        sim_time,
+                        pursuit_tuning,
+                        {
+                            'target_speed': max_speed,
+                            'maximum_speed': max_speed,
+                            'waypoint_topic': '/waypoints_safe',
+                            'enable_safety_interlock': True,
+                            'safety_stop_topic': '/drive_safety_stop',
+                            'speed_limit_topic': '/planning/speed_limit',
+                            'safety_timeout': 0.5,
+                        }
+                    ])
     else:
         ctrl = Node(package='roboracer_planning', executable='centerline_pid_node',
                     name='centerline_pid_node', output='screen',
-                    parameters=[params, sim_time, {'nominal_speed': max_speed}])
+                    parameters=[
+                        params,
+                        sim_time,
+                        {
+                            'nominal_speed': max_speed,
+                            'waypoint_topic': '/waypoints_safe',
+                            'enable_safety_interlock': True,
+                            'safety_stop_topic': '/drive_safety_stop',
+                            'safety_timeout': 2.0,
+                        }
+                    ])
 
     # Simulation only: Ignition's steering lag, then /drive_sim -> /cmd_vel.
     lag_comp = Node(package='roboracer_drive_to_cmd_vel', executable='steering_lag_compensator',
@@ -101,14 +131,16 @@ def build(context):
                      condition=IfCondition(LaunchConfiguration('rviz')))
 
     wait_scan = wait_for('/scan', 'sensor_msgs/msg/LaserScan', 'wait_for_scan')
-    wait_wp = wait_for('/waypoints', 'geometry_msgs/msg/PoseArray', 'wait_for_waypoints')
+    wait_wp = wait_for('/waypoints_safe', 'geometry_msgs/msg/PoseArray',
+                       'wait_for_safe_waypoints')
 
     return [
         gazebo,
         LogInfo(msg=f'[stage 1] Gazebo starting ({controller}, max {max_speed} m/s); waiting for /scan...'),
         wait_scan,
-        then(wait_scan, '[stage 2] LiDAR is up: starting cone chains, planner, controller',
-             [lidar, delaunay, ctrl, lag_comp, bridge, wait_wp]),
+        then(wait_scan, '[stage 2] LiDAR is up: starting cone chains, planners, controller',
+             [lidar, delaunay, obstacle_planner,
+              ctrl, lag_comp, bridge, wait_wp]),
         then(wait_wp, '[stage 3] waypoints flowing: starting RViz', [rviz_node]),
     ]
 

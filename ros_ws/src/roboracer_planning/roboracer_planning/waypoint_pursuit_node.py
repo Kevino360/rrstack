@@ -15,7 +15,7 @@ from ackermann_msgs.msg import AckermannDriveStamped
 from geometry_msgs.msg import PoseArray
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
-from std_msgs.msg import ColorRGBA
+from std_msgs.msg import Bool, ColorRGBA, Float32
 from visualization_msgs.msg import Marker, MarkerArray
 
 from .recovery import EXPLORE, HOLD, STOP, WAIT, Recovery
@@ -36,6 +36,9 @@ class WaypointPursuitNode(Node):
         self.latency: Optional[float] = None
         self.mode: Optional[str] = None
         self.prev_time = None
+        self.safety_stop = False
+        self.speed_limit = float('inf')
+        self.safety_time: Optional[float] = None
 
         self.recovery = Recovery(
             fresh_timeout=self.fresh_timeout,
@@ -57,6 +60,11 @@ class WaypointPursuitNode(Node):
             AckermannDriveStamped, self.command_topic, 10)
         self.marker_publisher = self.create_publisher(
             MarkerArray, self.marker_topic, 10)
+        if self.enable_safety_interlock:
+            self.safety_stop_subscription = self.create_subscription(
+                Bool, self.safety_stop_topic, self._safety_stop_callback, 5)
+            self.speed_limit_subscription = self.create_subscription(
+                Float32, self.speed_limit_topic, self._speed_limit_callback, 5)
         self.control_timer = self.create_timer(
             1.0 / self.control_frequency, self._control_callback)
 
@@ -102,6 +110,11 @@ class WaypointPursuitNode(Node):
             'weave_bias': 0.1,
             'max_latency_warn': 1.0,
             'publish_markers': True,
+            'enable_safety_interlock': False,
+            'safety_stop_topic': '/drive_safety_stop',
+            'speed_limit_topic': '/planning/speed_limit',
+            'safety_timeout': 0.5,
+            'detour_lookahead_distance': 1.0,
         }
         for name, default in parameter_defaults.items():
             self.declare_parameter(name, default)
@@ -134,6 +147,11 @@ class WaypointPursuitNode(Node):
         self.weave_bias = float(g('weave_bias').value)
         self.max_latency_warn = float(g('max_latency_warn').value)
         self.publish_markers = bool(g('publish_markers').value)
+        self.enable_safety_interlock = bool(g('enable_safety_interlock').value)
+        self.safety_stop_topic = str(g('safety_stop_topic').value)
+        self.speed_limit_topic = str(g('speed_limit_topic').value)
+        self.safety_timeout = float(g('safety_timeout').value)
+        self.detour_lookahead_distance = float(g('detour_lookahead_distance').value)
 
     # ------------------------------------------------------------ inputs
     def _now(self) -> float:
@@ -162,6 +180,13 @@ class WaypointPursuitNode(Node):
             tgt = self._find_lookahead_target(path, idx) if idx is not None else None
             self.recovery.mark_good(now, tgt[1] if tgt else 0.0)
 
+    def _safety_stop_callback(self, msg: Bool) -> None:
+        self.safety_stop = bool(msg.data)
+        self.safety_time = self._now()
+
+    def _speed_limit_callback(self, msg: Float32) -> None:
+        self.speed_limit = float(msg.data)
+
     # ------------------------------------------------------------ algorithm
     def _find_nearest_forward_index(self, path: List[XY]) -> Optional[int]:
         """Find the nearest path point that lies in front of the robot."""
@@ -180,7 +205,7 @@ class WaypointPursuitNode(Node):
             x, y = path[index]
             if x < self.minimum_forward_distance:
                 continue
-            if math.hypot(x, y) >= self.lookahead_distance:
+            if math.hypot(x, y) >= self._lookahead():
                 return (x, y)
         # If no point reaches the lookahead distance, use the farthest forward point.
         for index in range(len(path) - 1, nearest_index - 1, -1):
@@ -188,6 +213,13 @@ class WaypointPursuitNode(Node):
             if x >= self.minimum_forward_distance:
                 return (x, y)
         return None
+
+    def _lookahead(self) -> float:
+        if (self.enable_safety_interlock and self.safety_time is not None
+                and self._now() - self.safety_time <= self.safety_timeout
+                and self.speed_limit < self.maximum_speed):
+            return min(self.lookahead_distance, self.detour_lookahead_distance)
+        return self.lookahead_distance
 
     def _calculate_alpha(self, target: XY) -> float:
         """Angle between the robot's forward direction and the target."""
@@ -267,6 +299,15 @@ class WaypointPursuitNode(Node):
                 if mode == HOLD:
                     # R2: waypoints briefly missing -> keep going, but slowly
                     speed = min(speed, self.hold_speed)
+
+        if (self.enable_safety_interlock and self.safety_time is not None
+                and now - self.safety_time <= self.safety_timeout):
+            if self.safety_stop and self.speed_limit < 0.0:
+                speed, steering = self.speed_limit, 0.0
+            elif self.safety_stop:
+                speed = 0.0
+            else:
+                speed = min(speed, self.speed_limit)
 
         # Step 8: publish the command.
         self.command_publisher.publish(self._make_drive(speed, steering))

@@ -36,6 +36,7 @@ setup(
     entry_points={
         'console_scripts': [
             'delaunay_node = roboracer_planning.delaunay_node:main',
+            'obstacle_aware_planner_node = roboracer_planning.obstacle_aware_planner_node:main',
             'centerline_pid_node = roboracer_planning.centerline_pid_node:main',
             'waypoint_pursuit_node = roboracer_planning.waypoint_pursuit_node:main',
         ],
