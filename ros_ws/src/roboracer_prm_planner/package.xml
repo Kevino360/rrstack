@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>roboracer_prm_planner</name>
+  <version>0.0.1</version>
+  <description>Probabilistic roadmap (PRM) path planner on the occupancy grid from /map.</description>
+
+  <maintainer email="monisha@mail.com">monisha</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_python</buildtool_depend>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-scipy</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>nav2_map_server</exec_depend>
+  <exec_depend>nav2_lifecycle_manager</exec_depend>
+  <exec_depend>rviz2</exec_depend>
+  <exec_depend>roboracer_slam</exec_depend>
+  <exec_depend>roboracer_gazebo</exec_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

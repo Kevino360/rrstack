@@ -1,0 +1,8 @@
+prm_planner:
+  ros__parameters:
+    num_samples: 500          # random free points to sample
+    connection_radius: 1.0    # m, max distance between connected points
+    robot_radius: 0.25        # m, obstacles are grown by this
+    occupied_threshold: 50    # map cells >= this (0..100) count as obstacles
+    map_topic: /map
+    path_topic: /prm_path
