@@ -65,6 +65,7 @@ def build(context):
     info_topic = prefix + '/color/camera_info'
     colour = arg('colour_check').lower() == 'true'
     scan_topic = arg('scan_topic')
+    avoid = arg('obstacle_avoidance').lower() == 'true' and controller == 'pursuit'
 
     planning_pkg = Path(get_package_share_directory('roboracer_planning'))
     params = str(planning_pkg / 'config' / 'planning_params.yaml')
@@ -102,12 +103,30 @@ def build(context):
                         'odom_topic': arg('odom_topic'),
                     }])
 
+    obstacle_planner = Node(package='roboracer_planning', executable='obstacle_aware_planner_node',
+                            name='obstacle_aware_planner_node', output='screen',
+                            parameters=[clock, {
+                                'scan_topic': scan_topic,
+                                'laser_x': num('laser_x'),
+                                'cone_radius': num('cone_radius'),
+                                'track_half_width': track_width / 2.0,
+                                'max_offset': 0.9 if arg('detours').lower() == 'true' else 0.0,
+                                'reverse_attempts': 3 if arg('reverse').lower() == 'true' else 0,
+                                'detour_speed': min(0.7, max_speed),
+                            }])
+
     if controller == 'pursuit':
+        safety = {'waypoint_topic': '/waypoints_safe',
+                  'enable_safety_interlock': True,
+                  'safety_stop_topic': '/drive_safety_stop',
+                  'speed_limit_topic': '/planning/speed_limit',
+                  'safety_timeout': 0.5} if avoid else {}
         ctrl = Node(package='roboracer_planning', executable='waypoint_pursuit_node',
                     name='waypoint_pursuit_node', output='screen',
                     parameters=[params, clock, {'target_speed': max_speed,
                                                 'maximum_speed': max_speed,
-                                                'odom_topic': arg('odom_topic')}])
+                                                'odom_topic': arg('odom_topic'),
+                                                **safety}])
     else:
         ctrl = Node(package='roboracer_planning', executable='centerline_pid_node',
                     name='centerline_pid_node', output='screen',
@@ -121,7 +140,8 @@ def build(context):
     wait_cones = wait_for('/cones/left', 'geometry_msgs/msg/PoseArray', 'wait_for_cones')
     stage1 = [
         LogInfo(msg=f'[car, LiDAR] {controller}, max {max_speed} m/s, track width {track_width} m, '
-                    f'colour check {"on" if colour else "OFF (LiDAR only)"}; waiting for {scan_topic} ...'),
+                    f'colour check {"on" if colour else "OFF (LiDAR only)"}, '
+                    f'obstacle avoidance {"on" if avoid else "OFF"}; waiting for {scan_topic} ...'),
         wait_scan,
         then(wait_scan, '[stage 1] LiDAR is up: starting lidar_cone_node; waiting for cones...',
              [lidar, wait_cones]),
@@ -136,7 +156,7 @@ def build(context):
 
     return stage1 + [
         then(wait_cones, '[stage 2] cones found: starting planner + controller (/drive)',
-             [delaunay, ctrl, rviz_node]),
+             [delaunay] + ([obstacle_planner] if avoid else []) + [ctrl, rviz_node]),
     ]
 
 
@@ -164,5 +184,9 @@ def generate_launch_description():
         a('use_sim_time', default_value='false',
           description='false on the car; true only for testing against Gazebo.'),
         a('rviz', default_value='false', description='Start RViz.'),
+        a('obstacle_avoidance', default_value='true',
+          description='Obstacle planner + brake between Delaunay and pursuit (pursuit only).'),
+        a('detours', default_value='true', description='Allow detours around obstacles (false = brake only).'),
+        a('reverse', default_value='true', description='Back up when blocked.'),
         OpaqueFunction(function=build),
     ])
